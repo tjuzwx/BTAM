@@ -61,16 +61,3 @@ python main.py --config configs/default_config.yaml
 ```
 
 You can create new `.yaml` files in the `configs/` directory to define your own experiments.
-
-## Citation
-
-If you find this work useful in your research, please consider citing our paper:
-
-```
-@article{zhou2025interpretable,
-  title={Interpretable Bilevel Additive Taylor Model for Datasets with Noisy Labels and Imbalanced Classes},
-  author={Zhou, Wenxing and Xu, Chao and Peng, Lian and Zhang, Xuelin},
-  journal={Working Paper},
-  year={2025}
-}
-```
