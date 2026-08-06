@@ -1,7 +1,5 @@
 # Bilevel Additive Taylor Model (BATM)
 
-This repository contains the official implementation for the paper: "Interpretable Bilevel Additive Taylor Model for Datasets with Noisy Labels and Imbalanced Classes".
-
 BATM is an interpretable and robust framework that integrates bilevel optimization with sparse neural additive modeling. It is designed to handle real-world data challenges such as label noise, class imbalance, and outliers, while maintaining high interpretability and predictive performance.
 
 ## Model Architecture
