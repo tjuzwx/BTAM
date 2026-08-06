@@ -59,7 +59,7 @@ def get_real_dataset(data_name):
     return train_dataset, val_dataset, test_dataset, features, concept_groups, concept_names
 
 def bsplineBasis_j(x, t, j, M):
-    p = M-1; # polynomial degree
+    p = M-1
     
     if(p == 0):
         Bj = ((x >= t[j]) & (x < t[j+1]))
@@ -77,15 +77,12 @@ def bsplineBasis_j(x, t, j, M):
 
 def bsplinebasis(x, t, M):   
     m = len(x)
-    # repeat the first and the last knots m times
     t1=list(t[0]*np.ones(M-1))
     t2=list(t[-1]*np.ones(M-1))
     t=t1+t+t2
-    # j th basis function : 1 <= j <= length(t) - M -1 ; There are K + 2*M knots ; M = length(t) - 1;
     B = np.zeros([m, len(t) - M])
-    for j in range(0,len(t)- M): #is the same as j=1 : K+M, K is the number of interior knots
-        B[:,j] = bsplineBasis_j( x, t, j, M )# j-1 0 <= j <= len(tt) - n - 2.
-    # print(B)
+    for j in range(0,len(t)- M): 
+        B[:,j] = bsplineBasis_j( x, t, j, M )
     return B
 
     
@@ -99,19 +96,16 @@ def transform_splines(trainX,  validX, testX,r):
       max_k_trn = max(trainX[:,j])
       knot_trn  = [ min_k_trn,max_k_trn]
       X_trn_spline[:,(j)*r:(j+1)*r] = bsplinebasis(trainX[:,j], knot_trn, r)
-      # print(X_trn_spline[:,j*r:(j+1)*r])
                     
       min_k_val = min(validX[:,j])
       max_k_val = max(validX[:,j])
       knot_val  = [ min_k_val,max_k_val]
       X_val_spline[:,(j)*r:(j+1)*r] = bsplinebasis(validX[:,j], knot_val, r)
-      # print(X_val_spline[:,j*r:(j+1)*r])
             
       min_k_tst = min(testX[:,j])
       max_k_tst = max(testX[:,j])
       knot_tst  = [ min_k_tst,max_k_tst]
       X_tst_spline[:,(j)*r:(j+1)*r] = bsplinebasis(testX[:,j], knot_tst, r)
-      # print(X_tst_spline[:,j*r:(j+1)*r])
     
     return X_trn_spline,X_val_spline,X_tst_spline
 
@@ -158,7 +152,6 @@ class Regression:
         elif noise == "None":
             noise = 0
         noiseY = dataY + noise
-        # print("max y is :", np.max(np.abs(dataY)), "max noise is :", np.max(np.abs(noise)))
         return noiseY
     
     def plot_data(self, dataX, noiseY):
@@ -192,7 +185,6 @@ class Regression:
         validY = self.generate_Y(validX)
         testY  = self.generate_Y(testX)
 
-        # add noise to trainY 
         trainY = self.add_noise(trainY)
 
         scaler1 = StandardScaler()
@@ -249,13 +241,8 @@ class Classfication_corrupted:
         validY = self.generate_Y(validX)
         testY  = self.generate_Y(testX)
 
-        # add noise to trainY 
         trainY = self.add_noise(trainY)
 
-        # plot data
-        # self.plot_data(trainX, trainY)
-
-        # standard data
         scaler1 = StandardScaler()
         scaler1.fit(np.vstack((trainX, validX)))
         trainX, validX, testX = map(scaler1.transform, [trainX, validX, testX])
@@ -365,7 +352,6 @@ class Classfication_multi:
     
     def sample_data(self, dataX, dataY, frac, frac2=0):
 
-        ## data accodring to fraction
         neg_num = int(self.N * frac)
         pos_num = self.N - neg_num
         idx1 = sample(list(np.where(dataY==0)[0]), neg_num)
@@ -373,7 +359,6 @@ class Classfication_multi:
         negX, negY = dataX[idx1], dataY[idx1]
         posX, posY = dataX[idx2], dataY[idx2]
 
-        ## add noise to Y
         negY = self.add_noise(negY, frac2)
         posY = self.add_noise(posY, frac2)
 
@@ -393,12 +378,10 @@ class Classfication_multi:
         validY = self.generate_Y(validX)
         testY  = self.generate_Y(testX)
 
-        trainX, trainY = self.sample_data(trainX, trainY, self.frac, frac2=0.3) #Imbalance  & Corruption = 0.3
+        trainX, trainY = self.sample_data(trainX, trainY, self.frac, frac2=0.3) 
         validX, validY = self.sample_data(validX, validY, 0.5, frac2=0)
         testX,  testY  = self.sample_data(testX, testY, 0.5, frac2=0)
-        # print(trainY.shape)
 
-        # standard data
         scaler1 = StandardScaler()
         scaler1.fit(np.vstack((trainX, validX)))
         trainX, validX, testX = map(scaler1.transform, [trainX, validX, testX])
@@ -409,7 +392,6 @@ def data_process(trainX, trainY, validX, validY,testX,batch,r):
     trainX, validX, testX = transform_splines(trainX, validX, testX,r)
     train_data = Data.TensorDataset(torch.tensor(trainX), torch.tensor(trainY))
     val_data = Data.TensorDataset(torch.tensor(validX), torch.tensor(validY))
-    # test_data = Data.TensorDataset( torch.tensor(testX), torch.tensor(testY))
     
     train_loader = Data.DataLoader(
     dataset=train_data,
@@ -517,7 +499,6 @@ def get_synthetic_dataset(name, num_samples=1000, dimension=100):
     X = np.random.rand(num_samples, dimension)
     y = np.random.randint(0, 2, (num_samples, 1))
     
-    # Split into train/val/test
     X_train, y_train = X[:int(0.8*num_samples)], y[:int(0.8*num_samples)]
     X_val, y_val = X[int(0.8*num_samples):int(0.9*num_samples)], y[int(0.8*num_samples):int(0.9*num_samples)]
     X_test, y_test = X[int(0.9*num_samples):], y[int(0.9*num_samples):]

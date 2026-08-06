@@ -34,9 +34,6 @@ except ImportError:
     _OPTUNA_OK = False
 
 
-# ============================================================
-#                 (B)   启 发 式 初 值 规 则
-# ============================================================
 @dataclass
 class BATMHyperParams:
     order: int
@@ -57,34 +54,19 @@ def heuristic_hparams(
     noise_ratio: float = 0.0,
     task_type: str = "classification",
 ) -> BATMHyperParams:
-    """根据输入维度/样本量/估计的噪声率给出推荐初值。
-
-    Parameters
-    ----------
-    num_features : int
-        输入特征维度 d.
-    num_samples : int
-        训练样本数 N. 用于设定 batch_size 与 penalty.
-    noise_ratio : float
-        粗估的训练集标签噪声比例 (若未知则填 0.0).
-    task_type : {'classification','regression'}
-    """
     d = num_features
 
-    # ---- 1) Taylor 阶数 ----
     if d <= 16:
         order = 3
     elif d <= 64:
         order = 2
     else:
-        order = 2  # 过高时 1 阶可能欠表达，2 阶 + 小 rank 通常是更稳的折中
+        order = 2
         if d > 256:
             order = 1
 
-    # ---- 2) Tucker rank ----
     rank = int(np.clip(math.ceil(math.sqrt(d) * 1.5), 4, 32))
 
-    # ---- 3) 双层学习率比 ratio = upper / lower ----
     if noise_ratio <= 0.10:
         ratio = 1.0
     elif noise_ratio <= 0.30:
@@ -118,13 +100,9 @@ def heuristic_hparams(
     )
 
 
-# ============================================================
-#         (A)   基于 Optuna 的贝叶斯自动搜索
-# ============================================================
 def _train_eval_once(
     hp: BATMHyperParams, data_pack, device, max_epochs: int = 20, pruner_hook=None
 ) -> float:
-    """简化训练循环 -> 返回验证集上的目标值 (待最大化: f1 / -rmse)。"""
     train_ds, val_ds, _, num_features, num_classes, is_reg = data_pack
     train_loader = DataLoader(train_ds, batch_size=hp.batch_size, shuffle=True)
     val_loader = DataLoader(val_ds, batch_size=hp.batch_size, shuffle=True)
@@ -270,7 +248,6 @@ def run_optuna(args):
 
 
 def run_heuristic(args):
-    """演示: 仅生成启发式初值, 打印 + 保存."""
     train_ds, _, _, features, _, _ = get_real_dataset(args.data_name)
     cfg = DATASET_CONFIG[args.data_name]
     hp = heuristic_hparams(

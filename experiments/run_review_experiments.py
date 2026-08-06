@@ -26,7 +26,6 @@ def run_r1(args):
 
 
 def run_r2(args):
-    # 1) 先输出启发式
     cmd1 = [
         sys.executable,
         os.path.join(THIS_DIR, "automl_search.py"),
@@ -41,7 +40,6 @@ def run_r2(args):
     ]
     print(">>>", " ".join(cmd1))
     subprocess.run(cmd1, check=False)
-    # 2) 再跑 Optuna (可选)
     if args.run_optuna:
         cmd2 = [
             sys.executable,

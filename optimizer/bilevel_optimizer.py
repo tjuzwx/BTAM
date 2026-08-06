@@ -84,7 +84,6 @@ def proximal_group_lasso(w, lam, eta, group_size):
 
 
 def update_lower_level_meta(lower_model, upper_model, train_batch, criterion, args, device):
-    """ Step 1: Compute adapted lower-level model on training data. """
     x_train, y_train = train_batch
     x_train, y_train = x_train.to(device), y_train.to(device)
 
@@ -105,7 +104,6 @@ def update_lower_level_meta(lower_model, upper_model, train_batch, criterion, ar
     return meta_model, weighted_loss.item()
 
 def update_upper_level(meta_model, optimizer_upper, val_batch, criterion, device):
-    """ Step 2: Update upper-level model on validation data. """
     x_val, y_val = val_batch
     x_val, y_val = x_val.to(device), y_val.to(device)
     
@@ -119,7 +117,6 @@ def update_upper_level(meta_model, optimizer_upper, val_batch, criterion, device
     return val_loss.item()
 
 def update_lower_level_final(lower_model, upper_model, optimizer_lower, train_batch, criterion, args, device):
-    """ Step 3: Update the actual lower-level model. """
     x_train, y_train = train_batch
     x_train, y_train = x_train.to(device), y_train.to(device)
     
@@ -129,11 +126,9 @@ def update_lower_level_final(lower_model, upper_model, optimizer_lower, train_ba
     with torch.no_grad():
         weights = upper_model(cost.view(-1, 1))
         
-    # Normalize weights
     if torch.sum(weights) > 0:
         weights = weights / torch.sum(weights)
         
-    # Compute final weighted loss, including regularization
     weighted_loss = torch.sum(weights * cost)
     regularization_loss = lower_model.regularization_loss(concepts)
     total_loss = weighted_loss + regularization_loss

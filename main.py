@@ -19,7 +19,6 @@ def parse_args():
     args = parser.parse_args()
     with open(args.config, 'r') as f:
         config = yaml.safe_load(f)
-    # Convert dict to Namespace for easier access
     return argparse.Namespace(**config)
 
 def main(args):

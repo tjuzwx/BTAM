@@ -15,9 +15,6 @@ from scipy.spatial.distance import squareform
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-# ============================================================
-#   1. 基础: 由 相关系数矩阵 得到 特征距离矩阵
-# ============================================================
 def feature_distance_matrix(X: np.ndarray, method: str = "pearson") -> np.ndarray:
     """以 (1 - |corr|) 作为特征间距离。"""
     df = pd.DataFrame(X)
@@ -39,14 +36,12 @@ def feature_distance_matrix(X: np.ndarray, method: str = "pearson") -> np.ndarra
 def cluster_features(D: np.ndarray, n_concepts: int, algo: str = "hier") -> np.ndarray:
     """对特征做聚类，返回每个特征所在的概念簇 id (length=d)."""
     if algo == "hier":
-        # 层次聚类: 把 D 当 condensed distance
         Z = linkage(squareform(D, checks=False), method="average")
         labels = fcluster(Z, t=n_concepts, criterion="maxclust")
         return labels - 1
     elif algo == "kmeans":
         return KMeans(n_clusters=n_concepts, n_init=10, random_state=0).fit_predict(D)
     elif algo == "spectral":
-        # 相似度矩阵: exp(-D)
         S = np.exp(-D / D.std())
         return SpectralClustering(
             n_clusters=n_concepts,
@@ -57,9 +52,6 @@ def cluster_features(D: np.ndarray, n_concepts: int, algo: str = "hier") -> np.n
     raise ValueError(algo)
 
 
-# ============================================================
-#   2. 时间窗口稳定性评估
-# ============================================================
 def rolling_windows(
     X: np.ndarray, n_windows: int = 5, overlap: float = 0.5
 ) -> List[np.ndarray]:
@@ -85,7 +77,6 @@ def evaluate_stability(
     algo: str = "hier",
     method: str = "pearson",
 ) -> Dict:
-    """返回相邻窗口分组之间的 ARI/NMI 序列以及每个特征跳变的频次。"""
     windows = rolling_windows(X, n_windows=n_windows)
     label_seq = []
     for idx in windows:
@@ -98,9 +89,7 @@ def evaluate_stability(
         ari.append(adjusted_rand_score(label_seq[i], label_seq[i + 1]))
         nmi.append(normalized_mutual_info_score(label_seq[i], label_seq[i + 1]))
 
-    # 每个特征跨窗口的"跳变次数": 标签变化的次数
     label_mat = np.stack(label_seq, axis=0)  # (W, d)
-    # 注意聚类标签是无序的: 这里只看"是否与上一个窗口相同的相对位置"做粗略近似。
     jump = (label_mat[1:] != label_mat[:-1]).sum(axis=0)
 
     return {
@@ -113,9 +102,6 @@ def evaluate_stability(
     }
 
 
-# ============================================================
-#   3. 专家先验约束聚类
-# ============================================================
 def apply_expert_priors(
     D: np.ndarray,
     must_link: Optional[List[Tuple[int, int]]] = None,
@@ -123,11 +109,6 @@ def apply_expert_priors(
     ml_weight: float = 0.0,
     cl_weight: float = 1.0,
 ) -> np.ndarray:
-    """把专家先验改写到距离矩阵 D 上。
-
-    must-link  (i,j): 强制将 D[i,j] 调到极小 (~0);
-    cannot-link(i,j): 强制将 D[i,j] 调到极大 (~1).
-    """
     D = D.copy()
     if must_link:
         for i, j in must_link:
@@ -189,9 +170,6 @@ def stability_with_priors(
     }
 
 
-# ============================================================
-#   4. 主入口: 对比 无约束 vs. 有专家先验
-# ============================================================
 def load_priors(path: Optional[str]) -> Dict:
     """专家先验 JSON 文件示例:
     {
@@ -223,7 +201,6 @@ def main(args):
     ml = _names_to_idx(priors.get("must_link", []), features)
     cl = _names_to_idx(priors.get("cannot_link", []), features)
 
-    # 1) 无约束稳定性
     res_naive = evaluate_stability(
         X,
         n_concepts=args.n_concepts,
@@ -231,7 +208,7 @@ def main(args):
         algo=args.algo,
         method=args.corr,
     )
-    # 2) 专家先验约束下的稳定性
+
     res_prior = stability_with_priors(
         X,
         n_concepts=args.n_concepts,
@@ -259,7 +236,6 @@ def main(args):
             ensure_ascii=False,
         )
 
-    # 3) 可视化 ARI / NMI 对比柱状图
     fig, ax = plt.subplots(figsize=(6, 4))
     labels = ["Naive", "With Expert Prior"]
     aris = [res_naive["mean_ari"], res_prior["mean_ari"]]
@@ -278,7 +254,6 @@ def main(args):
         os.path.join(args.results, f"concept_stability_{args.data_name}.png"), dpi=150
     )
 
-    # 4) 特征级跳变频次条形图
     jump = np.array(res_naive["feature_jump_freq"])
     order = np.argsort(jump)[::-1]
     fig2, ax2 = plt.subplots(figsize=(8, 4))

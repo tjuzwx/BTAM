@@ -26,23 +26,12 @@ from optimizer.bilevel_optimizer import (
 from data.data_loader import get_real_dataset, DATASET_CONFIG
 
 
-# ------------------------------------------------------------
-#                   1. 验证集噪声注入
-# ------------------------------------------------------------
 def inject_label_noise_classification(
     dataset: torch.utils.data.Dataset,
     noise_ratio: float,
     num_classes: int,
     seed: int = 42,
 ) -> Tuple[torch.utils.data.Dataset, np.ndarray]:
-    """对分类任务的验证集做对称标签翻转噪声。
-
-    Returns
-    -------
-    noisy_dataset : Dataset
-    is_noisy_mask : ndarray, shape (N,)
-        1 表示该样本标签被翻转过（噪声样本），0 表示干净。
-    """
     rng = np.random.RandomState(seed)
     new_ds = copy.deepcopy(dataset)
     N = len(new_ds)
@@ -75,7 +64,6 @@ def inject_label_noise_regression(
     noise_std_scale: float = 3.0,
     seed: int = 42,
 ) -> Tuple[torch.utils.data.Dataset, np.ndarray]:
-    """对回归任务的验证集做加性高斯噪声（仅注入到一部分样本上）。"""
     rng = np.random.RandomState(seed)
     new_ds = copy.deepcopy(dataset)
     N = len(new_ds)
@@ -99,9 +87,6 @@ def inject_label_noise_regression(
     return new_ds, is_noisy
 
 
-# ------------------------------------------------------------
-#                2. 一次完整的 BATM 训练 (简化版)
-# ------------------------------------------------------------
 def train_batm_once(
     args, train_ds, val_ds, test_ds, num_features, num_classes, device
 ) -> Dict:
@@ -138,8 +123,6 @@ def train_batm_once(
         else nn.CrossEntropyLoss(reduction="none")
     )
 
-    # 记录最后一个 epoch 上所有验证样本的 MetaWeightNet 权重，
-    # 用于和"是否真噪声"标签计算 AUC。
     sample_weights_last_epoch = None
 
     for epoch in range(1, args.num_epochs + 1):
@@ -153,18 +136,15 @@ def train_batm_once(
             update_lower_level_final(lower, upper, opt_low, tb, criterion, args, device)
 
         if epoch == args.num_epochs:
-            # 推断每个验证样本被 MetaWeightNet 赋予的权重
             sample_weights_last_epoch = _infer_meta_weights(
                 lower, upper, val_ds, criterion, device, args.batch_size
             )
 
-    # ---- Test ----
     score = _eval_test(lower, test_loader, is_reg, device)
     return {"test_metric": score, "val_weights": sample_weights_last_epoch}
 
 
 def _infer_meta_weights(lower, upper, val_ds, criterion, device, bs):
-    """对验证集每个样本计算 MetaWeightNet 输出权重。"""
     loader = DataLoader(val_ds, batch_size=bs, shuffle=False)
     lower.eval()
     upper.eval()
@@ -203,9 +183,6 @@ def _eval_test(lower, test_loader, is_reg, device):
         return float(f1_score(y_true, y_label, average="macro"))
 
 
-# ------------------------------------------------------------
-#         3. 主入口：扫描验证集含噪率 + 容错边界
-# ------------------------------------------------------------
 def sweep_validation_noise(args):
     device = torch.device(
         "cuda" if torch.cuda.is_available() and args.use_gpu else "cpu"
@@ -218,7 +195,6 @@ def sweep_validation_noise(args):
     noise_levels = [0.0, 0.05, 0.10, 0.15, 0.20, 0.30, 0.40, 0.50]
     rows = []
     for eta_v in noise_levels:
-        # ---- 1) 注入验证集噪声 ----
         if is_reg:
             val_ds, is_noisy = inject_label_noise_regression(
                 val_ds_clean, eta_v, seed=args.seed
@@ -228,15 +204,12 @@ def sweep_validation_noise(args):
                 val_ds_clean, eta_v, num_classes, seed=args.seed
             )
 
-        # ---- 2) 训练 BATM ----
         out = train_batm_once(
             args, train_ds, val_ds, test_ds, len(features), num_classes, device
         )
         test_metric = out["test_metric"]
         val_w = out["val_weights"]
 
-        # ---- 3) MetaWeightNet 学习器准确性 ----
-        # 期望：噪声样本的权重应显著小于干净样本 -> 用 (1 - weight) 作为"噪声分数"。
         if 0 < eta_v < 1 and val_w is not None and is_noisy.sum() > 0:
             noise_score = 1.0 - val_w
             try:
@@ -260,20 +233,16 @@ def sweep_validation_noise(args):
 
     df = pd.DataFrame(rows)
 
-    # ---- 4) 容错边界：相对 eta_v=0 性能下降 < 5% 的最大 eta_v ----
     base = df.loc[df["eta_v"] == 0.0, "test_metric"].iloc[0]
     if is_reg:
-        # 回归: 越小越好；下降意味着 RMSE 升高
         df["rel_drop"] = (df["test_metric"] - base) / abs(base)
         tolerance = df[df["rel_drop"] <= 0.05]
     else:
-        # 分类: F1 越大越好；下降意味着 F1 下跌
         df["rel_drop"] = (base - df["test_metric"]) / abs(base)
         tolerance = df[df["rel_drop"] <= 0.05]
     boundary = tolerance["eta_v"].max() if len(tolerance) else 0.0
     print(f"\n>>> Fault-Tolerance Boundary  eta_v* = {boundary:.2f}")
 
-    # ---- 5) 保存与可视化 ----
     os.makedirs(args.results, exist_ok=True)
     csv_path = os.path.join(args.results, f"val_noise_sensitivity_{args.data_name}.csv")
     df.to_csv(csv_path, index=False)

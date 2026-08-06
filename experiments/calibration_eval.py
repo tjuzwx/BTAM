@@ -15,9 +15,6 @@ import matplotlib.pyplot as plt
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-# ============================================================
-#                1.  校 准 度 指 标
-# ============================================================
 def expected_calibration_error(
     probs: np.ndarray, labels: np.ndarray, n_bins: int = 15
 ) -> Tuple[float, float, Dict]:
@@ -94,9 +91,6 @@ def nll(probs: np.ndarray, labels: np.ndarray, eps: float = 1e-12) -> float:
     return float(-np.mean(np.log(probs[np.arange(len(labels)), labels] + eps)))
 
 
-# ============================================================
-#         2.  后 处 理 校 准：Temperature / Vector Scaling
-# ============================================================
 class TemperatureScaler(nn.Module):
     """单参数温度缩放: p = softmax(logits / T)."""
 
@@ -128,8 +122,6 @@ class TemperatureScaler(nn.Module):
 
 
 class VectorScaler(nn.Module):
-    """每类一个温度: p = softmax(W ⊙ logits + b), W,b 均按类共享."""
-
     def __init__(self, num_classes: int):
         super().__init__()
         self.W = nn.Parameter(torch.ones(num_classes))
@@ -152,13 +144,9 @@ class VectorScaler(nn.Module):
         return self
 
 
-# ============================================================
-#                3.  可视化: 可靠性图 + 置信度直方图
-# ============================================================
 def plot_reliability_diagram(
     bin_info_dict: Dict[str, Dict], save_path: str, title: str = "Reliability Diagram"
 ):
-    """对若干方法的 bin_info 一起画在一张图上。"""
     fig, ax = plt.subplots(figsize=(5, 5))
     ax.plot([0, 1], [0, 1], "k--", alpha=0.6, label="Perfect calibration")
     for name, info in bin_info_dict.items():
@@ -187,9 +175,6 @@ def plot_confidence_histogram(
     fig.savefig(save_path, dpi=150)
 
 
-# ============================================================
-#                4.  Logits 收集
-# ============================================================
 def collect_logits(model, loader, device) -> Tuple[torch.Tensor, torch.Tensor]:
     """对任意 (logits, _ = model(x)) 形式的模型抽取 logits 与标签."""
     model.eval()
@@ -204,9 +189,6 @@ def collect_logits(model, loader, device) -> Tuple[torch.Tensor, torch.Tensor]:
     return torch.cat(logits_all, 0), torch.cat(labels_all, 0)
 
 
-# ============================================================
-#                5.  评 估 流 程 (一个数据集 / 一个模型 ckpt)
-# ============================================================
 def calibrate_and_report(
     logits_val: torch.Tensor,
     labels_val: torch.Tensor,
@@ -216,7 +198,6 @@ def calibrate_and_report(
     save_dir: Optional[str] = None,
     tag: str = "BATM",
 ) -> pd.DataFrame:
-    """对一个模型的 logits 跑: raw / TempScale / VectorScale 三种."""
     num_classes = logits_val.shape[1]
     results = []
     probs_collection: Dict[str, np.ndarray] = {}
@@ -289,9 +270,6 @@ def calibrate_and_report(
     return df
 
 
-# ============================================================
-#                 6. 主入口: 加载已训练 BATM checkpoint
-# ============================================================
 def main(args):
     from models.batm_taylor_network import BATM_TaylorNetwork
     from data.data_loader import get_real_dataset, DATASET_CONFIG
@@ -302,7 +280,7 @@ def main(args):
     train_ds, val_ds, test_ds, features, _, _ = get_real_dataset(args.data_name)
     cfg = DATASET_CONFIG[args.data_name]
     if cfg["type"] == "regression":
-        raise ValueError("校准度评估只针对分类任务。")
+        raise ValueError("error")
 
     num_classes = cfg["num_classes"]
     val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False)
@@ -345,7 +323,6 @@ def main(args):
     )
     print(df.to_string(index=False))
 
-    # 把 raw ECE 作为论文修改稿核心指标输出
     raw_row = df[df["method"].str.endswith("-Raw")].iloc[0]
     summary = {
         "dataset": args.data_name,
