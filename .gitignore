@@ -129,6 +129,7 @@ logs/*.pkl
 logs/*.pth
 logs/*.pt
 logs/*.ckpt
+outputs/
 data/*/
 !data/.gitkeep
 *.csv
@@ -150,3 +151,4 @@ data/*/
 Thumbs.db
 ehthumbs.db
 Desktop.ini
+.gstack/

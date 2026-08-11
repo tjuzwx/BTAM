@@ -1,0 +1,27 @@
+device: cpu
+deterministic: true
+output_dir: outputs/smoke
+seeds: [185]
+
+data:
+  name: synthetic_regression
+  sample_count: 40
+  feature_count: 8
+  base_noise: A
+  pollution_rate: 0.1
+
+model:
+  hidden_dims: [4]
+  order: 1
+  rank: 2
+
+optimization:
+  upper_lr: 1.0e-3
+  lower_lr: 1.0e-4
+  batch_size: 16
+  max_epochs: 2
+  patience: 2
+  min_delta: 0.0
+  lambda_values: [1.0e-3]
+
+ablation: batm

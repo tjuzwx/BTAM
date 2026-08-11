@@ -1,144 +1,173 @@
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
-from torch.autograd import Variable
+from collections.abc import Callable
 
-def to_var(x, requires_grad=True):
-    return Variable(x, requires_grad=requires_grad) if torch.cuda.is_available() else Variable(x, requires_grad=requires_grad)
+import torch
+from torch import nn
+from torch.func import functional_call
+
 
 class MetaModule(nn.Module):
     def params(self):
-        for _, param in self.named_params(self):
-            yield param
+        return self.parameters()
 
-    def named_params(self, curr_module=None, memo=None, prefix=''):
-        if memo is None: memo = set()
-        if curr_module is None: curr_module = self
-        
-        for name, p in curr_module._parameters.items():
-            if p is not None and p not in memo:
-                memo.add(p)
-                yield prefix + ('.' if prefix else '') + name, p
-        
-        for mname, module in curr_module.named_children():
-            submodule_prefix = prefix + ('.' if prefix else '') + mname
-            for name, p in self.named_params(module, memo, submodule_prefix):
-                yield name, p
-
-    def update_params(self, lr_inner, source_params=None):
-        if source_params is not None:
-            for (name, param), grad in zip(self.named_params(self), source_params):
-                tmp = param - lr_inner * grad
-                self.set_param(self, name, tmp)
-        else:
-            # Not used in this implementation
-            pass
-
-    def set_param(self, curr_mod, name, param):
-        if '.' in name:
-            n = name.split('.')
-            module_name = n
-            rest = '.'.join(n[1:])
-            for name_child, mod in curr_mod.named_children():
-                if module_name == name_child:
-                    self.set_param(mod, rest, param)
-                    break
-        else:
-            setattr(curr_mod, name, param)
-
-class MetaLinear(MetaModule):
-    def __init__(self, *args, **kwargs):
-        super().__init__()
-        ignore = nn.Linear(*args, **kwargs)
-        self.register_buffer('weight', to_var(ignore.weight.data, requires_grad=True))
-        self.register_buffer('bias', to_var(ignore.bias.data, requires_grad=True))
-
-    def forward(self, x):
-        return F.linear(x, self.weight, self.bias)
 
 class MetaWeightNet(MetaModule):
-    def __init__(self, input_size, hidden_size, output_size):
+    def __init__(
+        self,
+        input_size: int = 1,
+        hidden_size: int | None = None,
+        output_size: int = 1,
+        hidden_dims: tuple[int, int] = (32, 16),
+    ) -> None:
         super().__init__()
-        self.linear1 = MetaLinear(input_size, hidden_size)
-        self.relu = nn.ReLU(inplace=True)
-        self.linear2 = MetaLinear(hidden_size, output_size)
+        if hidden_size is not None:
+            hidden_dims = (hidden_size, 16)
+        self.network = nn.Sequential(
+            nn.Linear(input_size, hidden_dims[0]),
+            nn.ReLU(),
+            nn.Linear(hidden_dims[0], hidden_dims[1]),
+            nn.ReLU(),
+            nn.Linear(hidden_dims[1], output_size),
+            nn.Sigmoid(),
+        )
+        self.reset_parameters()
 
-    def forward(self, x):
-        x = self.relu(self.linear1(x))
-        return torch.sigmoid(self.linear2(x))
+    def reset_parameters(self) -> None:
+        linear_layers = [layer for layer in self.network if isinstance(layer, nn.Linear)]
+        for layer in linear_layers[:-1]:
+            nn.init.kaiming_normal_(layer.weight, nonlinearity="relu")
+            nn.init.zeros_(layer.bias)
+        nn.init.xavier_normal_(linear_layers[-1].weight)
+        nn.init.zeros_(linear_layers[-1].bias)
+
+    def forward(self, loss: torch.Tensor) -> torch.Tensor:
+        return self.network(loss)
 
 
-def proximal_group_lasso(w, lam, eta, group_size):
-    num_groups = w.shape[-1] // group_size
-    w_reshaped = w.view(num_groups, group_size)
-    group_norms = torch.norm(w_reshaped, p=2, dim=1, keepdim=True)
-    
-    # Avoid division by zero
-    group_norms[group_norms == 0] = 1.0 
-    
-    scale_factor = 1 - lam * eta / group_norms
-    scale_factor = torch.clamp(scale_factor, min=0)
-    
-    v = w_reshaped * scale_factor
-    w.data = v.view_as(w)
+class ConstantWeightNet(MetaModule):
+    def forward(self, loss: torch.Tensor) -> torch.Tensor:
+        return torch.ones_like(loss[..., :1])
 
 
-def update_lower_level_meta(lower_model, upper_model, train_batch, criterion, args, device):
-    x_train, y_train = train_batch
-    x_train, y_train = x_train.to(device), y_train.to(device)
+class ConditionalWeightNet(MetaModule):
+    def __init__(self, input_size: int) -> None:
+        super().__init__()
+        self.network = nn.Sequential(
+            nn.Linear(input_size, 32),
+            nn.ReLU(),
+            nn.Linear(32, 16),
+            nn.ReLU(),
+            nn.Linear(16, 1),
+            nn.Sigmoid(),
+        )
+        for layer in self.network:
+            if isinstance(layer, nn.Linear):
+                nn.init.kaiming_normal_(layer.weight, nonlinearity="relu")
+                nn.init.zeros_(layer.bias)
+        nn.init.xavier_normal_(self.network[-2].weight)
 
-    meta_model = type(lower_model)(**lower_model.init_kwargs).to(device)
-    meta_model.load_state_dict(lower_model.state_dict())
+    def forward(self, values: torch.Tensor) -> torch.Tensor:
+        return self.network(values)
 
-    y_pred_meta, _ = meta_model(x_train)
-    cost = criterion(y_pred_meta, y_train)
-    
-    weights = upper_model(cost.view(-1, 1).data)
-    
-    weighted_loss = torch.sum(weights * cost) / len(cost)
-    meta_model.zero_grad()
-    grads = torch.autograd.grad(weighted_loss, meta_model.params(), create_graph=True)
-    
-    meta_model.update_params(lr_inner=args.lower_lr, source_params=grads)
-    
-    return meta_model, weighted_loss.item()
 
-def update_upper_level(meta_model, optimizer_upper, val_batch, criterion, device):
-    x_val, y_val = val_batch
-    x_val, y_val = x_val.to(device), y_val.to(device)
-    
-    y_pred_val, _ = meta_model(x_val)
-    val_loss = criterion(y_pred_val, y_val).mean()
-    
-    optimizer_upper.zero_grad()
-    val_loss.backward()
-    optimizer_upper.step()
-    
-    return val_loss.item()
+class BilevelTrainer:
+    def __init__(
+        self,
+        lower_model: nn.Module,
+        upper_model: nn.Module,
+        lower_optimizer: torch.optim.Optimizer,
+        upper_optimizer: torch.optim.Optimizer | None,
+        criterion: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
+        lower_lr: float,
+        regularization: float = 0.0,
+        task: str = "regression",
+        device: torch.device | str = "cpu",
+        conditional_weight: bool = False,
+    ) -> None:
+        self.lower_model = lower_model
+        self.upper_model = upper_model
+        self.lower_optimizer = lower_optimizer
+        self.upper_optimizer = upper_optimizer
+        self.criterion = criterion
+        self.lower_lr = float(lower_lr)
+        self.regularization = float(regularization)
+        self.task = task
+        self.device = torch.device(device)
+        self.conditional_weight = conditional_weight
 
-def update_lower_level_final(lower_model, upper_model, optimizer_lower, train_batch, criterion, args, device):
-    x_train, y_train = train_batch
-    x_train, y_train = x_train.to(device), y_train.to(device)
-    
-    y_pred, concepts = lower_model(x_train)
-    cost = criterion(y_pred, y_train)
-    
-    with torch.no_grad():
-        weights = upper_model(cost.view(-1, 1))
-        
-    if torch.sum(weights) > 0:
-        weights = weights / torch.sum(weights)
-        
-    weighted_loss = torch.sum(weights * cost)
-    regularization_loss = lower_model.regularization_loss(concepts)
-    total_loss = weighted_loss + regularization_loss
-    
-    optimizer_lower.zero_grad()
-    total_loss.backward()
-    optimizer_lower.step()
-    
-    if args.penalty_coef > 0:
-        taylor_weights = lower_model.taylor_head.Is
-        proximal_group_lasso(taylor_weights, lam=args.penalty_coef, eta=args.lower_lr, group_size=1)
-        
-    return total_loss.item(), weighted_loss.item(), regularization_loss.item()
+    def _prepare_batch(self, batch: tuple[torch.Tensor, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
+        x, y = (value.to(self.device) for value in batch)
+        if self.task == "classification":
+            y = y.long().reshape(-1)
+        else:
+            y = y.float().reshape(-1)
+        return x.float(), y
+
+    def _cost(self, prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        cost = self.criterion(prediction, target)
+        return cost.reshape(cost.shape[0], -1).mean(dim=1) if cost.ndim > 1 else cost
+
+    def _regularization_loss(self) -> torch.Tensor:
+        return self.regularization * self.lower_model.first_layer_l2()
+
+    def _weight_input(
+        self, cost: torch.Tensor, target: torch.Tensor, concepts: torch.Tensor
+    ) -> torch.Tensor:
+        if not self.conditional_weight:
+            return cost.detach().unsqueeze(1)
+        return torch.cat(
+            [cost.detach().unsqueeze(1), target.detach().float().unsqueeze(1), concepts.detach()], dim=1
+        )
+
+    def step(
+        self,
+        train_batch: tuple[torch.Tensor, torch.Tensor],
+        meta_batch: tuple[torch.Tensor, torch.Tensor],
+    ) -> dict[str, float | bool]:
+        self.lower_model.train()
+        self.upper_model.train()
+        x_train, y_train = self._prepare_batch(train_batch)
+        x_meta, y_meta = self._prepare_batch(meta_batch)
+
+        old_prediction, old_concepts = self.lower_model(x_train)
+        old_cost = self._cost(old_prediction, y_train)
+        weight_input = self._weight_input(old_cost, y_train, old_concepts)
+        virtual_weights = self.upper_model(weight_input).squeeze(1)
+        virtual_objective = (virtual_weights * old_cost).mean() + self._regularization_loss()
+
+        named_parameters = dict(self.lower_model.named_parameters())
+        gradients = torch.autograd.grad(
+            virtual_objective,
+            tuple(named_parameters.values()),
+            create_graph=True,
+        )
+        virtual_parameters = {
+            name: parameter - self.lower_lr * gradient
+            for (name, parameter), gradient in zip(named_parameters.items(), gradients)
+        }
+        meta_prediction, _ = functional_call(self.lower_model, virtual_parameters, (x_meta,))
+        meta_loss = self._cost(meta_prediction, y_meta).mean()
+
+        if self.upper_optimizer is not None:
+            self.upper_optimizer.zero_grad()
+            meta_loss.backward()
+            self.upper_optimizer.step()
+
+        with torch.no_grad():
+            actual_weights = self.upper_model(weight_input).squeeze(1)
+        actual_prediction, _ = self.lower_model(x_train)
+        actual_cost = self._cost(actual_prediction, y_train)
+        regularization_loss = self._regularization_loss()
+        actual_objective = (actual_weights * actual_cost).mean() + regularization_loss
+        self.lower_optimizer.zero_grad()
+        actual_objective.backward()
+        self.lower_optimizer.step()
+
+        return {
+            "lower_loss": float(actual_objective.detach()),
+            "weighted_loss": float((actual_weights * actual_cost).mean().detach()),
+            "regularization_loss": float(regularization_loss.detach()),
+            "meta_loss": float(meta_loss.detach()),
+            "weight_mean": float(actual_weights.mean()),
+            "weight_sum": float(actual_weights.sum()),
+            "virtual_parameters_applied": False,
+        }

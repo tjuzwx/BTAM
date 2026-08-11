@@ -1,296 +1,54 @@
-import os
-import sys
-import json
 import argparse
-from typing import Dict, List, Optional, Tuple
+import json
+from pathlib import Path
 
 import numpy as np
-import pandas as pd
-import matplotlib.pyplot as plt
-from sklearn.cluster import KMeans, SpectralClustering
-from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score
-from scipy.cluster.hierarchy import linkage, fcluster
-from scipy.spatial.distance import squareform
+from scipy.optimize import linear_sum_assignment
+from sklearn.metrics import adjusted_rand_score
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from data.data_loader import SplitManifest
+from data.mnist import _automatic_groups
+from main import PAPER_SEEDS
 
 
-def feature_distance_matrix(X: np.ndarray, method: str = "pearson") -> np.ndarray:
-    """以 (1 - |corr|) 作为特征间距离。"""
-    df = pd.DataFrame(X)
-    if method == "pearson":
-        C = df.corr(method="pearson").values
-    elif method == "spearman":
-        C = df.corr(method="spearman").values
-    else:
-        raise ValueError(method)
-    C = np.nan_to_num(C, nan=0.0)
-    D = 1.0 - np.abs(C)
-    np.fill_diagonal(D, 0.0)
-    # 保证对称且非负
-    D = (D + D.T) / 2
-    D = np.clip(D, 0, None)
-    return D
+def _labels(groups: list[list[int]], feature_count: int) -> np.ndarray:
+    result = np.empty(feature_count, dtype=int)
+    for group, indices in enumerate(groups):
+        result[indices] = group
+    return result
 
 
-def cluster_features(D: np.ndarray, n_concepts: int, algo: str = "hier") -> np.ndarray:
-    """对特征做聚类，返回每个特征所在的概念簇 id (length=d)."""
-    if algo == "hier":
-        Z = linkage(squareform(D, checks=False), method="average")
-        labels = fcluster(Z, t=n_concepts, criterion="maxclust")
-        return labels - 1
-    elif algo == "kmeans":
-        return KMeans(n_clusters=n_concepts, n_init=10, random_state=0).fit_predict(D)
-    elif algo == "spectral":
-        S = np.exp(-D / D.std())
-        return SpectralClustering(
-            n_clusters=n_concepts,
-            affinity="precomputed",
-            assign_labels="kmeans",
-            random_state=0,
-        ).fit_predict(S)
-    raise ValueError(algo)
+def _stability(reference: np.ndarray, current: np.ndarray) -> float:
+    size = max(reference.max(), current.max()) + 1
+    overlap = np.zeros((size, size), dtype=int)
+    for left, right in zip(reference, current):
+        overlap[left, right] += 1
+    rows, columns = linear_sum_assignment(-overlap)
+    mapping = dict(zip(columns, rows))
+    aligned = np.asarray([mapping[value] for value in current])
+    return float(np.mean(reference == aligned))
 
 
-def rolling_windows(
-    X: np.ndarray, n_windows: int = 5, overlap: float = 0.5
-) -> List[np.ndarray]:
-    """生成 n_windows 个滑动窗口的样本索引。"""
-    N = X.shape[0]
-    win_size = int(N / (n_windows * (1 - overlap) + overlap))
-    win_size = max(win_size, 32)
-    step = max(1, int(win_size * (1 - overlap)))
-    windows = []
-    for i in range(n_windows):
-        s = i * step
-        e = min(s + win_size, N)
-        if e - s < 32:
-            break
-        windows.append(np.arange(s, e))
-    return windows
-
-
-def evaluate_stability(
-    X: np.ndarray,
-    n_concepts: int,
-    n_windows: int = 5,
-    algo: str = "hier",
-    method: str = "pearson",
-) -> Dict:
-    windows = rolling_windows(X, n_windows=n_windows)
-    label_seq = []
-    for idx in windows:
-        D = feature_distance_matrix(X[idx], method=method)
-        labels = cluster_features(D, n_concepts, algo=algo)
-        label_seq.append(labels)
-
-    ari, nmi = [], []
-    for i in range(len(label_seq) - 1):
-        ari.append(adjusted_rand_score(label_seq[i], label_seq[i + 1]))
-        nmi.append(normalized_mutual_info_score(label_seq[i], label_seq[i + 1]))
-
-    label_mat = np.stack(label_seq, axis=0)  # (W, d)
-    jump = (label_mat[1:] != label_mat[:-1]).sum(axis=0)
-
-    return {
-        "ari_per_step": ari,
-        "nmi_per_step": nmi,
-        "mean_ari": float(np.mean(ari)) if ari else float("nan"),
-        "mean_nmi": float(np.mean(nmi)) if nmi else float("nan"),
-        "feature_jump_freq": jump.tolist(),
-        "label_sequence": label_mat.tolist(),
-    }
-
-
-def apply_expert_priors(
-    D: np.ndarray,
-    must_link: Optional[List[Tuple[int, int]]] = None,
-    cannot_link: Optional[List[Tuple[int, int]]] = None,
-    ml_weight: float = 0.0,
-    cl_weight: float = 1.0,
-) -> np.ndarray:
-    D = D.copy()
-    if must_link:
-        for i, j in must_link:
-            D[i, j] = D[j, i] = ml_weight
-    if cannot_link:
-        for i, j in cannot_link:
-            D[i, j] = D[j, i] = cl_weight
-    return D
-
-
-def constrained_clustering(
-    X: np.ndarray,
-    n_concepts: int,
-    must_link=None,
-    cannot_link=None,
-    algo: str = "hier",
-    method: str = "pearson",
-) -> np.ndarray:
-    D = feature_distance_matrix(X, method=method)
-    D = apply_expert_priors(D, must_link, cannot_link)
-    return cluster_features(D, n_concepts, algo=algo)
-
-
-def stability_with_priors(
-    X: np.ndarray,
-    n_concepts: int,
-    must_link=None,
-    cannot_link=None,
-    n_windows: int = 5,
-    algo: str = "hier",
-    method: str = "pearson",
-) -> Dict:
-    windows = rolling_windows(X, n_windows=n_windows)
-    label_seq = []
-    for idx in windows:
-        labels = constrained_clustering(
-            X[idx],
-            n_concepts,
-            must_link=must_link,
-            cannot_link=cannot_link,
-            algo=algo,
-            method=method,
-        )
-        label_seq.append(labels)
-    ari = [
-        adjusted_rand_score(label_seq[i], label_seq[i + 1])
-        for i in range(len(label_seq) - 1)
-    ]
-    nmi = [
-        normalized_mutual_info_score(label_seq[i], label_seq[i + 1])
-        for i in range(len(label_seq) - 1)
-    ]
-    return {
-        "mean_ari": float(np.mean(ari)) if ari else float("nan"),
-        "mean_nmi": float(np.mean(nmi)) if nmi else float("nan"),
-        "ari_per_step": ari,
-        "nmi_per_step": nmi,
-        "label_sequence": [l.tolist() for l in label_seq],
-    }
-
-
-def load_priors(path: Optional[str]) -> Dict:
-    """专家先验 JSON 文件示例:
-    {
-      "must_link":   [["age", "tenure"], ["income", "credit_score"]],
-      "cannot_link": [["age", "income"]]
-    }
-    """
-    if path is None or not os.path.exists(path):
-        return {"must_link": [], "cannot_link": []}
-    with open(path, "r") as f:
-        return json.load(f)
-
-
-def _names_to_idx(pairs, feature_names):
-    out = []
-    for a, b in pairs:
-        if a in feature_names and b in feature_names:
-            out.append((feature_names.index(a), feature_names.index(b)))
-    return out
-
-
-def main(args):
-    from data.data_loader import get_real_dataset
-
-    train_ds, _, _, features, _, _ = get_real_dataset(args.data_name)
-    X = train_ds.X.numpy() if hasattr(train_ds, "X") else train_ds.tensors[0].numpy()
-
-    priors = load_priors(args.priors)
-    ml = _names_to_idx(priors.get("must_link", []), features)
-    cl = _names_to_idx(priors.get("cannot_link", []), features)
-
-    res_naive = evaluate_stability(
-        X,
-        n_concepts=args.n_concepts,
-        n_windows=args.n_windows,
-        algo=args.algo,
-        method=args.corr,
-    )
-
-    res_prior = stability_with_priors(
-        X,
-        n_concepts=args.n_concepts,
-        must_link=ml,
-        cannot_link=cl,
-        n_windows=args.n_windows,
-        algo=args.algo,
-        method=args.corr,
-    )
-
-    os.makedirs(args.results, exist_ok=True)
-    out_json = os.path.join(args.results, f"concept_stability_{args.data_name}.json")
-    with open(out_json, "w") as f:
-        json.dump(
-            {
-                "features": features,
-                "n_concepts": args.n_concepts,
-                "naive": res_naive,
-                "with_prior": res_prior,
-                "must_link_idx": ml,
-                "cannot_link_idx": cl,
-            },
-            f,
-            indent=2,
-            ensure_ascii=False,
-        )
-
-    fig, ax = plt.subplots(figsize=(6, 4))
-    labels = ["Naive", "With Expert Prior"]
-    aris = [res_naive["mean_ari"], res_prior["mean_ari"]]
-    nmis = [res_naive["mean_nmi"], res_prior["mean_nmi"]]
-    x = np.arange(len(labels))
-    w = 0.35
-    ax.bar(x - w / 2, aris, w, label="Mean ARI")
-    ax.bar(x + w / 2, nmis, w, label="Mean NMI")
-    ax.set_xticks(x)
-    ax.set_xticklabels(labels)
-    ax.set_ylim(0, 1)
-    ax.set_title(f"Concept Grouping Stability [{args.data_name}]")
-    ax.legend()
-    fig.tight_layout()
-    fig.savefig(
-        os.path.join(args.results, f"concept_stability_{args.data_name}.png"), dpi=150
-    )
-
-    jump = np.array(res_naive["feature_jump_freq"])
-    order = np.argsort(jump)[::-1]
-    fig2, ax2 = plt.subplots(figsize=(8, 4))
-    ax2.bar(np.arange(len(features)), jump[order])
-    ax2.set_xticks(np.arange(len(features)))
-    ax2.set_xticklabels([features[i] for i in order], rotation=75, fontsize=7)
-    ax2.set_ylabel("# label changes across windows")
-    ax2.set_title(f"Feature-level Jump Frequency (naive) [{args.data_name}]")
-    fig2.tight_layout()
-    fig2.savefig(
-        os.path.join(args.results, f"feature_jump_{args.data_name}.png"), dpi=150
-    )
-
-    print(
-        f'[naive] mean ARI={res_naive["mean_ari"]:.3f}, mean NMI={res_naive["mean_nmi"]:.3f}'
-    )
-    print(
-        f'[prior] mean ARI={res_prior["mean_ari"]:.3f}, mean NMI={res_prior["mean_nmi"]:.3f}'
-    )
-
-
-def parse_args():
-    p = argparse.ArgumentParser()
-    p.add_argument("--data_name", type=str, default="compas")
-    p.add_argument("--n_concepts", type=int, default=4)
-    p.add_argument("--n_windows", type=int, default=6)
-    p.add_argument("--algo", choices=["hier", "kmeans", "spectral"], default="hier")
-    p.add_argument("--corr", choices=["pearson", "spearman"], default="pearson")
-    p.add_argument(
-        "--priors",
-        type=str,
-        default=None,
-        help="JSON file of must_link / cannot_link constraints",
-    )
-    p.add_argument("--results", type=str, default="./logs/results/concept_stability/")
-    return p.parse_args()
+def main() -> None:
+    parser = argparse.ArgumentParser(description="BATM 自动概念分组稳定性")
+    parser.add_argument("--data", required=True, help="含 x 数组的 NPZ")
+    parser.add_argument("--split", required=True)
+    parser.add_argument("--concepts", type=int, required=True)
+    parser.add_argument("--output", required=True)
+    args = parser.parse_args()
+    x = np.load(args.data)["x"]
+    manifest = SplitManifest.load(args.split)
+    train = np.asarray(manifest.indices["lower_train"])
+    standardized = (x - x[train].mean(0)) / x[train].std(0).clip(1e-6)
+    reference = _labels(_automatic_groups(standardized[train], args.concepts, manifest.seed), x.shape[1])
+    records = []
+    for seed in PAPER_SEEDS:
+        rng = np.random.default_rng(seed)
+        subset = rng.choice(train, int(round(0.8 * len(train))), replace=False)
+        labels = _labels(_automatic_groups(standardized[subset], args.concepts, seed), x.shape[1])
+        records.append({"seed": seed, "ari": adjusted_rand_score(reference, labels), "sr": _stability(reference, labels)})
+    Path(args.output).write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":
-    main(parse_args())
+    main()

@@ -1,21 +1,23 @@
-"""
-Data processing module
-It includes data loading, preprocessing and management functions
-"""
+from .data_loader import (
+    DATASET_CONFIG,
+    ArrayDataset,
+    PreparedData,
+    SplitManifest,
+    four_way_split,
+    generate_synthetic_classification,
+    generate_synthetic_regression,
+    regression_outer_folds,
+    regression_outer_split,
+)
 
-from .data_loader import Regression, Classfication_corrupted, Classfication_imbalance, Classfication_multi
-
-
-import sys
-from pathlib import Path
-sys.path.append(str(Path(__file__).parent.parent))
-
-try:
-    from utils.data_utils import CustomDataset, get_datasets, DATASETS
-except ImportError:
-
-    CustomDataset = None
-    get_datasets = None
-    DATASETS = {}
-
-__all__ = ['Regression', 'Classfication_corrupted', 'Classfication_imbalance', 'Classfication_multi', 'CustomDataset', 'get_datasets', 'DATASETS']
+__all__ = [
+    "DATASET_CONFIG",
+    "ArrayDataset",
+    "PreparedData",
+    "SplitManifest",
+    "four_way_split",
+    "generate_synthetic_classification",
+    "generate_synthetic_regression",
+    "regression_outer_folds",
+    "regression_outer_split",
+]

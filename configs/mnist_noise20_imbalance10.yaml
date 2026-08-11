@@ -1,0 +1,28 @@
+device: cuda
+deterministic: true
+output_dir: outputs/mnist_noise20_imbalance10
+seeds: [185, 30, 0, 780, 854, 52, 91, 1, 414, 382]
+
+data:
+  name: mnist
+  source:
+    cache_dir: data/cache/mnist
+    pca_components: 128
+    label_noise: 0.2
+    imbalance_ratio: 10
+
+model:
+  hidden_dims: [64, 64, 32]
+  order: 3
+  rank: 8
+
+optimization:
+  upper_lr: 1.0e-3
+  lower_lr: 1.0e-4
+  batch_size: 64
+  max_epochs: 200
+  patience: 20
+  min_delta: 0.0
+  lambda_values: [1.0e-4, 1.0e-3, 1.0e-2, 1.0e-1]
+
+ablation: batm
