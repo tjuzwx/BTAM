@@ -1,6 +1,6 @@
 # BATM：双层可加 Taylor 模型
 
-本仓库实现大论文第三章的 BATM（Bilevel Additive Taylor Model），当前代码已对齐论文中的概念编码、Taylor–Tucker 预测头、首层正则和双层样本加权流程。
+本仓库是大论文第三章的 BATM（Bilevel Additive Taylor Model）的实现代码。
 
 ## 模型实现口径
 
