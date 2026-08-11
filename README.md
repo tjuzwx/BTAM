@@ -1,8 +1,6 @@
 # BATM：双层可加 Taylor 模型
 
-本仓库实现大论文第三章的 BATM（Bilevel Additive Taylor Model），并按照附录三整理复现入口。实现范围只包括 BATM；BIAM 不在本仓库的代码、配置和实验范围内。
-
-当前代码已对齐论文中的概念编码、Taylor–Tucker 预测头、首层正则和双层样本加权流程。论文表格中的数值是原文报告值，本仓库没有声称已经重新计算或逐项复现这些数值。真实数据版本、部分预处理细节和原始划分索引未随论文提供，因此严格复现仍需取得与论文相同的数据制品。
+本仓库实现大论文第三章的 BATM（Bilevel Additive Taylor Model），当前代码已对齐论文中的概念编码、Taylor–Tucker 预测头、首层正则和双层样本加权流程。
 
 ## 模型实现口径
 
@@ -119,15 +117,13 @@ Airbnb 和仿真回归对每个种子保留 10% 外层测试集，其余样本�
 
 大型数据不会提交到匿名仓库。代码只在显式运行相应实验时下载或读取数据，缓存目录已经被 `.gitignore` 排除。
 
-| 数据集        | 论文使用规格                                                 | 下载或申请入口                                               | 本仓库处理方式                                               |
-| ------------- | ------------------------------------------------------------ | ------------------------------------------------------------ | ------------------------------------------------------------ |
-| MNIST         | 70,000 张，28×28，10 类；PCA 128 维，10 个自动概念组         | [Hugging Face：ylecun/mnist](https://huggingface.co/datasets/ylecun/mnist) | 可直接自动下载；合并官方 train/test 后重新按运行种子四分     |
-| CelebAMask-HQ | 30,000 张；Smiling 二分类；冻结 ResNet-50；训练集 PCA 128 维；12 组 | [CelebAMask-HQ](https://github.com/switchablenorms/CelebAMask-HQ)； | 使用包含 40 个 CelebA 属性的 HF 数据，取标准属性序号 31 的 Smiling；数据卡与许可信息不完整，使用前须自行核验 |
-| Airbnb        | 275,598×126；价格回归；人工 6 组                             | [airbnb](https://www.kaggle.com/datasets/ashishjangra27/airbnb-dataset) | 用kagglehub下载                                              |
-| CME           | 137×21；飞行速度回归；自动 6 组                              | [NASA CDAW CME Catalog](https://cdaw.gsfc.nasa.gov/CME_list/) | 未找到可核验的 137×21 HF 制品；NASA 目录也不是论文处理后的表格，默认拒绝 |
-| ADNI          | 795×326；ADAS-Cog 13 回归；自动 16 组                        | [ADNI 官方数据申请](https://adni.loni.usc.edu/data-samples/access-data/)；[HF 候选：Yugendharan/ADNI](https://huggingface.co/datasets/Yugendharan/ADNI) | 官方数据需申请；HF 候选是原始影像压缩包，不是论文的 795×326 基线表，默认拒绝 |
-
-
+| 数据集        | 论文使用规格                                                        | 下载或申请入口                                                                                                                                        | 本仓库处理方式                                                                                               |
+| ------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| MNIST         | 70,000 张，28×28，10 类；PCA 128 维，10 个自动概念组               | [Hugging Face：ylecun/mnist](https://huggingface.co/datasets/ylecun/mnist)                                                                             | 可直接自动下载；合并官方 train/test 后重新按运行种子四分                                                     |
+| CelebAMask-HQ | 30,000 张；Smiling 二分类；冻结 ResNet-50；训练集 PCA 128 维；12 组 | [CelebAMask-HQ](https://github.com/switchablenorms/CelebAMask-HQ)；                                                                                    | 使用包含 40 个 CelebA 属性的 HF 数据，取标准属性序号 31 的 Smiling；数据卡与许可信息不完整，使用前须自行核验 |
+| Airbnb        | 275,598×126；价格回归；人工 6 组                                   | [airbnb](https://www.kaggle.com/datasets/ashishjangra27/airbnb-dataset)                                                                                | 用kagglehub下载                                                                                              |
+| CME           | 137×21；飞行速度回归；自动 6 组                                    | [NASA CDAW CME Catalog](https://cdaw.gsfc.nasa.gov/CME_list/)                                                                                          | 未找到可核验的 137×21 HF 制品；NASA 目录也不是论文处理后的表格，默认拒绝                                    |
+| ADNI          | 795×326；ADAS-Cog 13 回归；自动 16 组                              | [ADNI 官方数据申请](https://adni.loni.usc.edu/data-samples/access-data/)；[HF 候选：Yugendharan/ADNI](https://huggingface.co/datasets/Yugendharan/ADNI) | 官方数据需申请；HF 候选是原始影像压缩包，不是论文的 795×326 基线表，默认拒绝                                |
 
 ## 运行方式
 
@@ -233,4 +229,3 @@ environment.yml                CUDA 12.1 Conda 环境
 requirements.txt               固定 Python 依赖
 CONTEXT.md                      BATM 术语和实验角色定义
 ```
-
