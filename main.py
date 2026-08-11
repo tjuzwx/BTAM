@@ -12,6 +12,7 @@ import torch
 import yaml
 from torch import nn
 from torch.optim import Adam, AdamW
+from torch.optim.lr_scheduler import ReduceLROnPlateau
 from torch.utils.data import DataLoader
 
 from data.data_loader import (
@@ -163,6 +164,32 @@ def _train_trial(
         if upper_parameters
         else None
     )
+    scheduler_config = optimization.get("scheduler", {})
+    scheduler_enabled = scheduler_config.get("type", "reduce_on_plateau") == "reduce_on_plateau"
+    lower_scheduler = (
+        ReduceLROnPlateau(
+            lower_optimizer,
+            mode="min",
+            factor=float(scheduler_config.get("factor", 0.5)),
+            patience=int(scheduler_config.get("patience", 10)),
+            threshold=float(scheduler_config.get("threshold", 0.0)),
+            min_lr=float(scheduler_config.get("lower_min_lr", 1e-7)),
+        )
+        if scheduler_enabled
+        else None
+    )
+    upper_scheduler = (
+        ReduceLROnPlateau(
+            upper_optimizer,
+            mode="min",
+            factor=float(scheduler_config.get("factor", 0.5)),
+            patience=int(scheduler_config.get("patience", 10)),
+            threshold=float(scheduler_config.get("threshold", 0.0)),
+            min_lr=float(scheduler_config.get("upper_min_lr", 1e-6)),
+        )
+        if scheduler_enabled and upper_optimizer is not None
+        else None
+    )
     criterion = _criterion(data.task)
     trainer = BilevelTrainer(
         lower_model=lower,
@@ -188,6 +215,7 @@ def _train_trial(
     meta_generator = torch.Generator().manual_seed(seed + 1)
 
     for epoch in range(1, int(optimization.get("max_epochs", 200)) + 1):
+        trainer.lower_lr = float(lower_optimizer.param_groups[0]["lr"])
         recompute_concept_normalization(lower, statistics_loader, device)
         logs = []
         for train_batch in train_loader:
@@ -202,12 +230,20 @@ def _train_trial(
             )
             logs.append(trainer.step(train_batch, meta_batch))
         tune_result = evaluate(lower, tune_loader, criterion, data.task, device)
+        if lower_scheduler is not None:
+            lower_scheduler.step(tune_result["loss"])
+        if upper_scheduler is not None:
+            upper_scheduler.step(tune_result["loss"])
         epoch_record = {
             "epoch": epoch,
             "tune_loss": tune_result["loss"],
             "lower_loss": float(np.mean([record["lower_loss"] for record in logs])),
             "meta_loss": float(np.mean([record["meta_loss"] for record in logs])),
             "weight_mean": float(np.mean([record["weight_mean"] for record in logs])),
+            "lower_lr": float(lower_optimizer.param_groups[0]["lr"]),
+            "upper_lr": (
+                float(upper_optimizer.param_groups[0]["lr"]) if upper_optimizer is not None else 0.0
+            ),
         }
         history.append(epoch_record)
         trial_dir.mkdir(parents=True, exist_ok=True)
@@ -218,6 +254,10 @@ def _train_trial(
                 "regularization": regularization,
                 "seed": seed,
                 "epoch": epoch,
+                "lower_optimizer": lower_optimizer.state_dict(),
+                "upper_optimizer": upper_optimizer.state_dict() if upper_optimizer is not None else None,
+                "lower_scheduler": lower_scheduler.state_dict() if lower_scheduler is not None else None,
+                "upper_scheduler": upper_scheduler.state_dict() if upper_scheduler is not None else None,
             },
             trial_dir / "last.pt",
         )
@@ -229,6 +269,10 @@ def _train_trial(
                 "upper_model": upper.state_dict(),
                 "regularization": regularization,
                 "seed": seed,
+                "lower_optimizer": lower_optimizer.state_dict(),
+                "upper_optimizer": upper_optimizer.state_dict() if upper_optimizer is not None else None,
+                "lower_scheduler": lower_scheduler.state_dict() if lower_scheduler is not None else None,
+                "upper_scheduler": upper_scheduler.state_dict() if upper_scheduler is not None else None,
             },
             checkpoint_path,
         )

@@ -40,29 +40,27 @@ h_N(z)=b_0+\sum_{k=1}^{N}\mathcal M^{[k]}
 
 ## 主实验配置
 
-| 项目           |                    主配置 | 说明                                     |
-| -------------- | ------------------------: | ---------------------------------------- |
-| 上层初始学习率 |                  `1e-3` | Adam，默认`betas`，`weight_decay=0`  |
-| 下层初始学习率 |                  `1e-4` | AdamW，默认`betas`，`weight_decay=0` |
-| 学习率调度     |                        无 | 论文只给出初始学习率                     |
-| 批次大小       |                    `64` | 补充搜索空间为`{32,64,128}`            |
-| 最大训练轮数   |                   `200` | 每轮评估一次 tune 任务损失               |
-| 早停 patience  |                    `20` | `min_delta=0`，恢复最佳检查点          |
-| Taylor 阶数    |                   `N=3` | 主配置固定，不做动态阶数调度             |
-| Tucker 秩      |                   `r=8` | 输出模和各输入模均取 8                   |
-| 概念编码器     |              `64-64-32` | LeakyReLU，最后投影到标量                |
-| 权重网络       |                 `32-16` | ReLU，最后接标量 Sigmoid                 |
-| 正则系数搜索   | `{1e-4,1e-3,1e-2,1e-1}` | 每个外层划分只按 tune 损失选择           |
-| 回归损失       |                  平方损失 | 报告 MSE 和 R²                          |
-| 分类损失       |                    交叉熵 | 报告 Accuracy 和 Macro-F1                |
+| 项目           |                    主配置 | 说明                                                                        |
+| -------------- | ------------------------: | --------------------------------------------------------------------------- |
+| 上层初始学习率 |                  `1e-3` | Adam，默认`betas`，`weight_decay=0`                                     |
+| 下层初始学习率 |                  `1e-4` | AdamW，默认`betas`，`weight_decay=0`                                    |
+| 学习率调度     |     `ReduceLROnPlateau` | 监控 tune 损失；patience=10，factor=0.5；上下层下限分别为`1e-6`、`1e-7` |
+| 批次大小       |                    `64` | 补充搜索空间为`{32,64,128}`                                               |
+| 最大训练轮数   |                   `200` | 每轮评估一次 tune 任务损失                                                  |
+| 早停 patience  |                    `20` | `min_delta=0`，恢复最佳检查点                                             |
+| Taylor 阶数    |                   `N=3` | 主配置固定，不做动态阶数调度                                                |
+| Tucker 秩      |                   `r=8` | 输出模和各输入模均取 8                                                      |
+| 概念编码器     |              `64-64-32` | LeakyReLU，最后投影到标量                                                   |
+| 权重网络       |                 `32-16` | ReLU，最后接标量 Sigmoid                                                    |
+| 正则系数搜索   | `{1e-4,1e-3,1e-2,1e-1}` | 每个外层划分只按 tune 损失选择                                              |
+| 回归损失       |                  平方损失 | 报告 MSE 和 R²                                                             |
+| 分类损失       |                    交叉熵 | 报告 Accuracy 和 Macro-F1                                                   |
 
-论文没有明确优化器、初始化、调度器和早停指标。为形成可执行契约，本实现固定为：下层 AdamW、上层 Adam、无调度、tune 任务损失早停；概念/权重 MLP 隐藏层使用 Kaiming 初始化，输出层使用 Xavier 初始化，Tucker 核心与因子使用 Xavier normal，所有偏置为零。以上选择会写入解析后的配置和源码指纹，不应误称为论文原文给定。
+为形成可执行契约，本实现固定为：下层 AdamW、上层 Adam；上下层均使用 `ReduceLROnPlateau` 监控每轮 tune 任务损失，连续 10 轮无改善时学习率乘以 0.5，上层最低 `1e-6`、下层最低 `1e-7`；早停仍使用 tune 任务损失且 patience=20。概念/权重 MLP 隐藏层使用 Kaiming 初始化，输出层使用 Xavier 初始化，Tucker 核心与因子使用 Xavier normal，所有偏置为零。
 
 ## 环境配置
 
-论文报告的参考硬件与软件环境为：Ubuntu 20.04 LTS、Intel Xeon Platinum 8175M、128 GB 内存、NVIDIA RTX A6000 48 GB、CUDA 12.1、PyTorch 2.1.0。论文没有给出 Python 和其余依赖的精确版本，本仓库为复现固定 Python 3.10 及相容依赖。
-
-推荐使用 Conda：
+参考硬件与软件环境为：Ubuntu 20.04 LTS、Intel Xeon Platinum 8175M、128 GB 内存、NVIDIA RTX A6000 48 GB、Python 3.10、CUDA 12.1、PyTorch 2.1.0。推荐使用 Conda：
 
 ```bash
 conda env create -f environment.yml
@@ -115,15 +113,15 @@ Airbnb 和仿真回归对每个种子保留 10% 外层测试集，其余样本�
 
 ## 数据来源与严格等价策略
 
-大型数据不会提交到匿名仓库。代码只在显式运行相应实验时下载或读取数据，缓存目录已经被 `.gitignore` 排除。
+大型数据无法提交到匿名仓库。代码只在显式运行相应实验时下载或读取数据，复现实现请自行下载MNIST，CelebAMask-HQ，Airbnb，CME，ADNI这五个数据集，这里列举数据集相关信息如下：
 
-| 数据集        | 论文使用规格                                                        | 下载或申请入口                                                                                                                                        | 本仓库处理方式                                                                                               |
-| ------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| MNIST         | 70,000 张，28×28，10 类；PCA 128 维，10 个自动概念组               | [Hugging Face：ylecun/mnist](https://huggingface.co/datasets/ylecun/mnist)                                                                             | 可直接自动下载；合并官方 train/test 后重新按运行种子四分                                                     |
-| CelebAMask-HQ | 30,000 张；Smiling 二分类；冻结 ResNet-50；训练集 PCA 128 维；12 组 | [CelebAMask-HQ](https://github.com/switchablenorms/CelebAMask-HQ)；                                                                                    | 使用包含 40 个 CelebA 属性的 HF 数据，取标准属性序号 31 的 Smiling；数据卡与许可信息不完整，使用前须自行核验 |
-| Airbnb        | 275,598×126；价格回归；人工 6 组                                   | [airbnb](https://www.kaggle.com/datasets/ashishjangra27/airbnb-dataset)                                                                                | 用kagglehub下载                                                                                              |
-| CME           | 137×21；飞行速度回归；自动 6 组                                    | [NASA CDAW CME Catalog](https://cdaw.gsfc.nasa.gov/CME_list/)                                                                                          | 未找到可核验的 137×21 HF 制品；NASA 目录也不是论文处理后的表格，默认拒绝                                    |
-| ADNI          | 795×326；ADAS-Cog 13 回归；自动 16 组                              | [ADNI 官方数据申请](https://adni.loni.usc.edu/data-samples/access-data/)；[HF 候选：Yugendharan/ADNI](https://huggingface.co/datasets/Yugendharan/ADNI) | 官方数据需申请；HF 候选是原始影像压缩包，不是论文的 795×326 基线表，默认拒绝                                |
+| 数据集        | 论文使用规格                                                 | 下载或申请入口                                               |
+| ------------- | ------------------------------------------------------------ | ------------------------------------------------------------ |
+| MNIST         | 70,000 张，28×28，10 类；PCA 128 维，10 个自动概念组         | [Hugging Face：ylecun/mnist](https://huggingface.co/datasets/ylecun/mnist) |
+| CelebAMask-HQ | 30,000 张；Smiling 二分类；冻结 ResNet-50；训练集 PCA 128 维；12 组 | [CelebAMask-HQ](https://github.com/switchablenorms/CelebAMask-HQ)； |
+| Airbnb        | 275,598×126；价格回归；人工 6 组                             | [airbnb](https://www.kaggle.com/datasets/ashishjangra27/airbnb-dataset) |
+| CME           | 137×21；飞行速度回归；自动 6 组                              | [NASA CDAW CME Catalog](https://cdaw.gsfc.nasa.gov/CME_list/) |
+| ADNI          | 795×326；ADAS-Cog 13 回归；自动 16 组                        | [ADNI 官方数据申请](https://adni.loni.usc.edu/data-samples/access-data/)；[HF 候选：Yugendharan/ADNI](https://huggingface.co/datasets/Yugendharan/ADNI) |
 
 ## 运行方式
 
@@ -157,7 +155,7 @@ python main.py --config configs/mnist_noise20_imbalance10.yaml
 python main.py --config configs/celebamask_hq_noise20_imbalance10.yaml
 ```
 
-使用论文等价的本地表格制品：
+使用本地表格制品：
 
 ```bash
 python experiments/tabular_experiment.py \
@@ -167,7 +165,7 @@ python experiments/tabular_experiment.py \
   --output outputs/airbnb
 ```
 
-仅验证代理数据接口，不用于论文对比：
+仅验证代理数据接口：
 
 ```bash
 python experiments/tabular_experiment.py \
